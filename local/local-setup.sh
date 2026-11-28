@@ -88,9 +88,14 @@ apt install -y --no-install-recommends \
 # --- 7. Install Visual Studio Code ---
 if ! command -v code &> /dev/null; then
     log "Installing Visual Studio Code..."
-    # Add the Microsoft GPG key at the path the VS Code package itself expects
+    # Add Microsoft's signing keys at the path the VS Code package itself expects.
+    # The repo is still signed with microsoft.asc; microsoft-2025.asc is Microsoft's
+    # current key, so trusting both keeps apt working when the repo switches over.
     mkdir -p /usr/share/keyrings
-    curl $CURL_OPTS -sSL https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor --yes -o /usr/share/keyrings/microsoft.gpg
+    {
+        curl $CURL_OPTS -sSL https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor
+        curl $CURL_OPTS -sSL https://packages.microsoft.com/keys/microsoft-2025.asc | gpg --dearmor
+    } > /usr/share/keyrings/microsoft.gpg
     # Add the VS Code repository in deb822 format (same file the package manages, so no duplicate source)
     cat > /etc/apt/sources.list.d/vscode.sources <<EOF_SOURCES
 Types: deb
