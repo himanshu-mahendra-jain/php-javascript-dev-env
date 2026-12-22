@@ -1,72 +1,99 @@
-FROM debian:stable-slim
+# BASE_IMAGE names the image that the final stage starts from. With the
+# default, that is the "base" stage of this file, so a plain build needs no
+# other image. devcontainer.json sets it to the image that the GitHub Actions
+# workflow publishes from that stage, so that a codespace downloads the tools
+# already installed, which is faster than installing them.
+#
+# The published image is used as the starting image and not as a build cache
+# (cacheFrom), because Docker only accepts a build cache written by a Docker
+# version that records it the same way, and the Docker version that builds a
+# codespace can differ from the one that publishes the image.
+ARG BASE_IMAGE=base
 
-# Define environment variables
+# The "base" stage installs every tool and creates the dev user. The GitHub
+# Actions workflow publishes this stage to ghcr.io.
+FROM debian:stable-slim AS base
+
+# apt-get must not stop the build to ask a question. DEBIAN_FRONTEND is an ARG
+# so that it is set during the build only and not in the running container.
 ARG DEBIAN_FRONTEND=noninteractive
+# Playwright downloads its browsers to this directory and looks for them there.
+# Without the variable it uses a cache directory in the home of the user who
+# runs it, which is root during the build and dev in the running container.
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
+RUN groupadd --gid 1000 dev \
+    && useradd --uid 1000 --gid dev --shell /bin/bash -m dev
+
+# The upgrade applies the security fixes that Debian has released since it
+# built the debian:stable-slim image. "apt-get install" alone leaves the
+# packages that come with that image, such as libc6, at the image's versions.
 RUN apt-get update \
+    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
     git \
     gnupg \
+    unzip \
     zip \
     nodejs \
     npm \
-    # Install Playwright with browsers
     && npm install -g @playwright/test \
     && npx -y playwright install --with-deps \
-    && chmod -R o+rx /ms-playwright \
-    # Install PHP, and extensions
+    # Every user can write to the browser directory because "playwright install"
+    # creates a lock directory in it even when every browser is already present,
+    # and the postStartCommand in devcontainer.json runs that command as dev.
+    # Owning the directory as dev is not enough: on a Linux host the dev container
+    # tools change dev's user and group IDs to those of the host user, and the
+    # files outside dev's home keep the IDs they were created with. The chown and
+    # chmod are part of this RUN so the browsers are stored in one image layer.
+    && chown -R dev:dev /ms-playwright \
+    && chmod -R a+rwX /ms-playwright \
+    # Each name is a Debian metapackage for the PHP version of the Debian
+    # release. php-cli is installed and not php, because php also installs the
+    # Apache module. Extensions that are not listed, such as ctype, pdo and
+    # tokenizer, have no package of their own: they are in the packages that
+    # php-cli and php-xml depend on. Debian's php-tokenizer package is a
+    # separate PHP library, not the extension.
     && apt-get install -y --no-install-recommends \
-    php \
-    php-bcmath \
-    php-calendar \
     php-cli \
-    php-common \
-    php-ctype \
+    php-bcmath \
     php-curl \
-    php-dom \
-    php-exif \
-    php-fileinfo \
-    php-ftp \
     php-gd \
     php-gmp \
-    php-iconv \
     php-intl \
     php-ldap \
     php-mbstring \
-    php-mysqli \
-    php-mysqlnd \
-    php-opcache \
-    php-pdo \
+    php-mysql \
     php-pgsql \
-    php-posix \
-    php-readline \
-    php-simplexml \
     php-soap \
-    php-sockets \
     php-sqlite3 \
-    php-sysvsem \
-    php-tokenizer \
     php-xml \
-    php-xmlreader \
-    php-xmlwriter \
     php-zip \
-    # Install Composer
-    # Set IPv4-mapped IPv6 addresses to default precedence
-    && echo "precedence ::ffff:0:0/96 100" >> /etc/gai.conf \
-    # Verify the installer against its published SHA-384 checksum before running it
-    && EXPECTED_CHECKSUM="$(curl -sS https://composer.github.io/installer.sig)" \
-    && curl -sS https://getcomposer.org/installer -o /tmp/composer-setup.php \
+    # getaddrinfo() returns the addresses of a host in the order of these
+    # precedence values. They are glibc's default values except for
+    # ::ffff:0:0/96, which stands for IPv4 and has 100 instead of 10, so that
+    # programs try a host's IPv4 addresses before its IPv6 addresses. All five
+    # lines are needed, because glibc drops its whole default table when gai.conf
+    # has any precedence line.
+    && printf 'precedence %s\n' "::1/128 50" "::/0 40" "2002::/16 30" "::/96 20" \
+    "::ffff:0:0/96 100" >> /etc/gai.conf \
+    # The Composer installer is checked against the SHA-384 checksum that Composer
+    # publishes, and the build stops when the two differ.
+    && EXPECTED_CHECKSUM="$(curl -fsSL https://composer.github.io/installer.sig)" \
+    && curl -fsSL https://getcomposer.org/installer -o /tmp/composer-setup.php \
     && echo "${EXPECTED_CHECKSUM}  /tmp/composer-setup.php" | sha384sum -c - \
     && php /tmp/composer-setup.php --install-dir=/usr/local/bin --filename=composer \
-    # Clean up
+    # The package lists, root's npm cache and temporary files are deleted in this
+    # RUN so that they are not stored in the image layer.
     && apt-get autoremove -y \
     && apt-get clean \
-    && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
-
-RUN groupadd --gid 1000 dev \
-    && useradd --uid 1000 --gid dev --shell /bin/bash -m dev
+    && rm -rf /var/lib/apt/lists/* /root/.npm /tmp/* /var/tmp/*
 
 USER dev
+
+# The final stage adds nothing to the "base" stage. It exists so that
+# BASE_IMAGE can replace the stage with the published image: a FROM line is
+# the only place where a build can take a whole image from a registry.
+FROM ${BASE_IMAGE}

@@ -1,0 +1,7 @@
+{
+    "name": "php-javascript-dev-env/project-with-lock-files",
+    "description": "A project whose lock files name older versions than its version ranges allow. tests/dev-container-smoke-test.sh installs its dependencies.",
+    "require": {
+        "psr/log": "^3.0"
+    }
+}

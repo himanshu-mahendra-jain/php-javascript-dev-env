@@ -1,0 +1,8 @@
+{
+  "name": "project-with-lock-files",
+  "description": "A project whose lock files name older versions than its version ranges allow. tests/dev-container-smoke-test.sh installs its dependencies.",
+  "private": true,
+  "dependencies": {
+    "ms": "^2.1.0"
+  }
+}

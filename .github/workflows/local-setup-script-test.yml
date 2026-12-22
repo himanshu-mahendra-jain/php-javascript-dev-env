@@ -1,0 +1,73 @@
+# Runs local/local-setup.sh in a container of each release in the list below
+# and checks what it did, with tests/local-setup-script-test.sh.
+#
+# The workflow does not run on a push to main. The rule for main lets a pull
+# request merge only when it is up to date with main and these jobs have
+# passed, so the run of the pull request has already tested what main gets.
+
+name: Local setup script test
+
+on:
+  # Every pull request gets a run, whatever files it changes, so that the
+  # jobs can be required for a merge into main. GitHub reports no check for a
+  # workflow that a path filter skipped, and a required check that is never
+  # reported keeps the pull request from merging.
+  pull_request:
+  # This runs once a week, even when nothing has changed. The setup installs
+  # the current packages of each release, Playwright, Composer and Visual
+  # Studio Code, and a new version of any of them can break it.
+  schedule:
+    - cron: "23 6 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new commit on a branch cancels the run of the commit before it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# bash is named explicitly because GitHub then runs it with pipefail, so a
+# step fails when any command in a pipe fails. With no shell named, only the
+# last command of a pipe is checked.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  setup-script:
+    # The name has no comma and no brackets, so that it is easy to pick as a
+    # required check in the rule for main.
+    name: setup-script on ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      # One release that fails does not stop the runs of the others, because
+      # each result says something about its own release.
+      fail-fast: false
+      matrix:
+        # "installs" means that the release has a Node.js that Playwright
+        # supports, and "refuses" that its Node.js is too old, so the setup
+        # has to stop before it changes the system. The Ubuntu tags name a
+        # release, because "latest" moves to the next release and the
+        # expected result would then be wrong.
+        include:
+          - image: debian:stable
+            expected: installs
+          - image: ubuntu:26.04
+            expected: installs
+          - image: ubuntu:24.04
+            expected: refuses
+    steps:
+      # No later step uses git, so the checkout does not leave the job's token
+      # in the git configuration.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run the setup script in a container and check the result
+        env:
+          IMAGE: ${{ matrix.image }}
+          EXPECTED: ${{ matrix.expected }}
+        run: tests/local-setup-script-test.sh "$IMAGE" "$EXPECTED"

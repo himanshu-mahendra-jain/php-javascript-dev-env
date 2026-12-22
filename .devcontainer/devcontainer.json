@@ -1,13 +1,17 @@
 {
     "build": {
         "dockerfile": "./Containerfile",
-        "context": "."
+        "context": ".",
+        "args": {
+            "BASE_IMAGE": "ghcr.io/himanshu-mahendra-jain/php-javascript-dev-env:base"
+        }
     },
-    "postStartCommand": "echo 'Updating dependencies...' && if [ -f composer.json ]; then composer update; else echo 'Skipping composer: composer.json not found.'; fi && if [ -f package.json ]; then npm update && npx playwright install; else echo 'Skipping npm: package.json not found.'; fi",
+    "postStartCommand": "echo 'Installing dependencies...' && if [ -f composer.json ]; then composer install; else echo 'Skipping composer: composer.json not found.'; fi && if [ -f package.json ]; then npm install --no-save && npx playwright install; else echo 'Skipping npm: package.json not found.'; fi",
+    "init": true,
     "runArgs": [
         "--shm-size=2g",
         "--tmpfs",
-        "/tmp",
+        "/tmp:exec",
         "--tmpfs",
         "/run"
     ],
